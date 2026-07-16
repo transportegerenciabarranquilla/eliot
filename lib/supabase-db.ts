@@ -7,6 +7,7 @@ type SnapshotRecord = {
   file_hash: string;
   operational_date: string;
   uploaded_at: string;
+  closed_at: string | null;
   warnings: unknown;
 };
 
@@ -50,7 +51,7 @@ export async function listCloudSnapshots(): Promise<TdSnapshot[]> {
   const client = await getAuthenticatedSupabaseClient();
   const { data: snapshotData, error: snapshotError } = await client
     .from("td_snapshots")
-    .select("id,file_name,file_hash,operational_date,uploaded_at,warnings")
+    .select("id,file_name,file_hash,operational_date,uploaded_at,closed_at,warnings")
     .order("uploaded_at", { ascending: false });
 
   if (snapshotError) throw cloudError("consultar los cortes", snapshotError.message);
@@ -90,6 +91,7 @@ export async function listCloudSnapshots(): Promise<TdSnapshot[]> {
     fileHash: snapshot.file_hash,
     operationalDate: snapshot.operational_date,
     uploadedAt: snapshot.uploaded_at,
+    closedAt: snapshot.closed_at ?? undefined,
     warnings: Array.isArray(snapshot.warnings) ? snapshot.warnings.filter((item): item is string => typeof item === "string") : [],
     rows: routes
       .filter((route) => route.snapshot_id === snapshot.id)
@@ -110,6 +112,7 @@ export async function saveCloudSnapshot(snapshot: TdSnapshot) {
     file_hash: snapshot.fileHash,
     operational_date: snapshot.operationalDate,
     uploaded_at: snapshot.uploadedAt,
+    closed_at: snapshot.closedAt ?? null,
     warnings: snapshot.warnings,
   });
   if (snapshotError) throw cloudError("guardar el corte", snapshotError.message);

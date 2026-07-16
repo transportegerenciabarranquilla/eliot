@@ -4,6 +4,7 @@ import {
   AlertCircle,
   BellRing,
   Clock3,
+  CheckCircle2,
   Download,
   FileSpreadsheet,
   LockKeyhole,
@@ -13,7 +14,6 @@ import {
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildRankings,
-  buildTrend,
   filterRows,
   getCarriers,
   getPlates,
@@ -32,9 +32,11 @@ import {
 import { hashFileBuffer, parseTdWorkbook } from "@/lib/parser";
 import { formatCountdown } from "@/lib/time";
 import type { BackupPayload, CrewRole, TdSnapshot } from "@/lib/types";
-import { DashboardFiltersPanel, EmptyDashboard, HistoryPanel, PlateCrewTable, RankingsTable, SummaryCards, WarningsSummary } from "./DashboardUi";
+import { DashboardFiltersPanel, EmptyDashboard, HistoryPanel, PlateCrewTable, RankingsTable, WarningsSummary } from "./DashboardUi";
 import { RankingChart } from "./RankingChart";
+import { RoleSummaryCards } from "./RoleSummaryCards";
 import { TrendChart } from "./TrendChart";
+import { MissingMarksTable } from "./MissingMarksTable";
 
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_FILTERS: DashboardFilters = { query: "", carrier: "todos", plate: "todas", status: "todos" };
@@ -48,6 +50,7 @@ export function TdDashboard({ onLock }: { onLock: () => void }) {
   const [activeDate, setActiveDate] = useState("");
   const [filters, setFilters] = useState<DashboardFilters>(DEFAULT_FILTERS);
   const [rankingMode, setRankingMode] = useState<"mejores" | "offenders">("mejores");
+  const [showMissingMarks, setShowMissingMarks] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
@@ -100,6 +103,7 @@ export function TdDashboard({ onLock }: { onLock: () => void }) {
 
   const availableDates = useMemo(() => Array.from(new Set(snapshots.map((item) => item.operationalDate))).sort().reverse(), [snapshots]);
   const dateSnapshots = useMemo(() => snapshots.filter((item) => item.operationalDate === activeDate), [activeDate, snapshots]);
+  const closedSnapshot = dateSnapshots.find((snapshot) => snapshot.closedAt);
   const selectedSnapshot = useMemo(
     () => snapshots.find((item) => item.id === selectedId) ?? dateSnapshots[0] ?? null,
     [dateSnapshots, selectedId, snapshots],
@@ -107,10 +111,9 @@ export function TdDashboard({ onLock }: { onLock: () => void }) {
   const filteredRows = useMemo(() => filterRows(selectedSnapshot?.rows ?? [], filters), [filters, selectedSnapshot]);
   const summary = useMemo(() => summarizeRows(filteredRows), [filteredRows]);
   const rankings = useMemo(
-    () => Object.fromEntries(ROLES.map((role) => [role, sortRanking(buildRankings(filteredRows, role), rankingMode)])) as Record<CrewRole, ReturnType<typeof buildRankings>>,
+    () => Object.fromEntries(ROLES.map((role) => [role, sortRanking(buildRankings(filteredRows, role).filter((entry) => entry.missingMarks === 0), rankingMode)])) as Record<CrewRole, ReturnType<typeof buildRankings>>,
     [filteredRows, rankingMode],
   );
-  const trend = useMemo(() => buildTrend(snapshots, activeDate), [activeDate, snapshots]);
   const latestSnapshot = snapshots[0] ?? null;
   const nextDueAt = latestSnapshot ? new Date(latestSnapshot.uploadedAt).getTime() + TWO_HOURS_MS : 0;
   const remaining = nextDueAt - now;
@@ -130,6 +133,8 @@ export function TdDashboard({ onLock }: { onLock: () => void }) {
       const duplicate = await findSnapshotByHash(fileHash);
       if (duplicate) throw new Error(`Este archivo ya fue cargado el ${formatDateTime(duplicate.uploadedAt)}.`);
       const parsed = parseTdWorkbook(buffer);
+      const closedDay = snapshots.find((snapshot) => snapshot.operationalDate === parsed.operationalDate && snapshot.closedAt);
+      if (closedDay) throw new Error(`El día ${parsed.operationalDate} ya fue cerrado y no admite nuevas cargas.`);
       const uploadedAt = new Date().toISOString();
       const snapshot: TdSnapshot = {
         id: `td:${parsed.operationalDate}:${Date.now()}:${fileHash.slice(0, 10)}`,
@@ -165,6 +170,21 @@ export function TdDashboard({ onLock }: { onLock: () => void }) {
     setActiveDate(snapshot.operationalDate);
     setSelectedId(snapshot.id);
     setFilters(DEFAULT_FILTERS);
+  }
+
+  async function closeOperationalDay() {
+    const latest = dateSnapshots[0];
+    if (!latest || closedSnapshot) return;
+    if (!window.confirm(`Se cerrará definitivamente el día ${activeDate}. La última carga quedará como corte final y no se permitirán más archivos de esa fecha. ¿Deseas continuar?`)) return;
+    setMessage(null);
+    try {
+      const closedAt = new Date().toISOString();
+      await saveSnapshot({ ...latest, closedAt });
+      await refreshSnapshots(latest.id);
+      setMessage({ tone: "success", text: `Día ${activeDate} cerrado correctamente. La última carga quedó como corte final.` });
+    } catch (error) {
+      setMessage({ tone: "error", text: error instanceof Error ? error.message : "No fue posible cerrar el día." });
+    }
   }
 
   async function removeSnapshot(snapshot: TdSnapshot) {
@@ -215,7 +235,7 @@ export function TdDashboard({ onLock }: { onLock: () => void }) {
             <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#2d1b4e] text-white shadow-lg shadow-violet-200"><FileSpreadsheet size={22} /></span>
             <div>
               <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#ed6a5a]">Operación de transporte</p>
-              <h1 className="text-lg font-black text-[#2d1b4e] sm:text-xl">Control TD de tripulaciones</h1>
+              <h1 className="text-lg font-black text-[#2d1b4e] sm:text-xl">Control de llegada y salida</h1>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -223,6 +243,7 @@ export function TdDashboard({ onLock }: { onLock: () => void }) {
             <input accept="application/json,.json" className="hidden" onChange={handleBackupRestore} ref={backupInput} type="file" />
             <button className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50" onClick={() => backupInput.current?.click()} type="button"><RotateCcw size={15} /> Restaurar</button>
             <button className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40" disabled={!snapshots.length} onClick={downloadBackup} type="button"><Download size={15} /> Respaldo</button>
+            <button className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-xs font-black disabled:cursor-not-allowed disabled:opacity-50 ${closedSnapshot ? "border-teal-200 bg-teal-50 text-teal-700" : "border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100"}`} disabled={!dateSnapshots.length || Boolean(closedSnapshot) || uploading} onClick={closeOperationalDay} type="button"><CheckCircle2 size={15} /> {closedSnapshot ? "Día cerrado" : "Cerrar día"}</button>
             <button className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#ed6a5a] px-4 text-xs font-black text-white shadow-sm shadow-rose-100 hover:bg-[#d95749] disabled:bg-slate-300" disabled={uploading} onClick={() => fileInput.current?.click()} type="button"><Upload size={16} /> {uploading ? "Procesando…" : "Subir Excel"}</button>
             <button aria-label="Bloquear" className="grid h-10 w-10 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-[#2d1b4e]" onClick={onLock} type="button"><LockKeyhole size={17} /></button>
           </div>
@@ -260,24 +281,29 @@ export function TdDashboard({ onLock }: { onLock: () => void }) {
               plates={getPlates(selectedSnapshot.rows)}
               selectedSnapshot={selectedSnapshot}
             />
-            <SummaryCards summary={summary} />
+            <RoleSummaryCards summary={summary} />
 
             <section className="panel flex flex-wrap items-center justify-between gap-3 p-3">
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.12em] text-slate-400">Vista de rankings</p>
-                <p className="mt-1 text-sm font-semibold text-slate-600">TD recalculado: salida R − llegada RR Z / auxiliar AA / conductor AB. Sin marcación cuenta como cero.</p>
+                <p className="mt-1 text-sm font-semibold text-slate-600">TD recalculado: salida R − llegada RR Z / auxiliar AA / conductor AB. Los errores de marcación se revisan por separado.</p>
               </div>
-              <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-1">
-                <button className={`rounded-md px-4 py-2 text-xs font-black ${rankingMode === "mejores" ? "bg-white text-violet-700 shadow-sm" : "text-slate-500"}`} onClick={() => setRankingMode("mejores")} type="button">10 mejores</button>
-                <button className={`rounded-md px-4 py-2 text-xs font-black ${rankingMode === "offenders" ? "bg-white text-red-700 shadow-sm" : "text-slate-500"}`} onClick={() => setRankingMode("offenders")} type="button">Top offenders</button>
+              <div className="grid grid-cols-3 rounded-lg bg-slate-100 p-1">
+                <button className={`rounded-md px-3 py-2 text-xs font-black ${!showMissingMarks && rankingMode === "mejores" ? "bg-white text-violet-700 shadow-sm" : "text-slate-500"}`} onClick={() => { setShowMissingMarks(false); setRankingMode("mejores"); }} type="button">10 mejores</button>
+                <button className={`rounded-md px-3 py-2 text-xs font-black ${!showMissingMarks && rankingMode === "offenders" ? "bg-white text-red-700 shadow-sm" : "text-slate-500"}`} onClick={() => { setShowMissingMarks(false); setRankingMode("offenders"); }} type="button">Top offenders</button>
+                <button className={`rounded-md px-3 py-2 text-xs font-black ${showMissingMarks ? "bg-white text-red-700 shadow-sm" : "text-slate-500"}`} onClick={() => setShowMissingMarks(true)} type="button">Sin marcación · {summary.missingMarks}</button>
               </div>
             </section>
 
-            <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-              {ROLES.map((role) => <RankingChart entries={rankings[role]} key={role} mode={rankingMode} role={role} />)}
-            </div>
-            <RankingsTable mode={rankingMode} rankings={rankings} />
-            <TrendChart points={trend} />
+            {showMissingMarks ? <MissingMarksTable rows={filteredRows} /> : (
+              <>
+                <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+                  {ROLES.map((role) => <RankingChart entries={rankings[role]} key={role} mode={rankingMode} role={role} />)}
+                </div>
+                <RankingsTable mode={rankingMode} rankings={rankings} />
+              </>
+            )}
+            <TrendChart rows={filteredRows} />
             <PlateCrewTable rows={filteredRows} />
 
             {selectedSnapshot.warnings.length ? <WarningsSummary rowCount={selectedSnapshot.rows.length} warnings={selectedSnapshot.warnings} /> : null}

@@ -17,7 +17,6 @@ import {
   Upload,
   UserRoundCheck,
   UserRoundX,
-  Users,
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -81,17 +80,113 @@ export function DashboardFiltersPanel({
   );
 }
 
-export function SummaryCards({ summary }: { summary: DashboardSummary }) {
-  const cards = [
-    { label: "Personas", value: summary.people.toLocaleString("es-CO"), detail: "Personas únicas", icon: <Users />, tone: "coral" },
-    { label: "Promedio RR", value: formatDuration(summary.averageByRole.rr), detail: "Incluye faltantes como cero", icon: <Gauge />, tone: "coral" },
-    { label: "Promedio auxiliar", value: formatDuration(summary.averageByRole.aux), detail: "Incluye faltantes como cero", icon: <Gauge />, tone: "violet" },
-    { label: "Promedio conductor", value: formatDuration(summary.averageByRole.conductor), detail: "Incluye faltantes como cero", icon: <Gauge />, tone: "amber" },
-    { label: "Sin marcación", value: summary.missingMarks.toLocaleString("es-CO"), detail: `${summary.missingPercent.toFixed(1)}% de ${summary.totalMarks} registros`, icon: <UserRoundX />, tone: "red" },
-    { label: "TD bien", value: summary.statusCounts.bien.toLocaleString("es-CO"), detail: "30 minutos o más", icon: <UserRoundCheck />, tone: "green" },
+export function SummaryCards({ summary, rows }: { summary: DashboardSummary; rows: TdRow[] }) {
+  const [expandedMinute, setExpandedMinute] = useState<number | null>(null);
+  const [visibleCount, setVisibleCount] = useState(10);
+  const roleCards: Array<{ role: CrewRole; label: string; tone: string }> = [
+    { role: "rr", label: "Promedio RR", tone: "bg-rose-50 text-[#d95749]" },
+    { role: "aux", label: "Promedio auxiliar", tone: "bg-violet-50 text-violet-700" },
+    { role: "conductor", label: "Promedio conductor", tone: "bg-amber-50 text-amber-700" },
   ];
-  const tones: Record<string, string> = { coral: "bg-rose-50 text-[#d95749]", violet: "bg-violet-50 text-violet-700", amber: "bg-amber-50 text-amber-700", green: "bg-teal-50 text-teal-700", red: "bg-red-50 text-red-700" };
-  return <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{cards.map((card) => <article className="panel p-5" key={card.label}><div className={`grid h-10 w-10 place-items-center rounded-xl ${tones[card.tone]} [&>svg]:h-5 [&>svg]:w-5`}>{card.icon}</div><p className="mt-4 text-[10px] font-black uppercase tracking-[0.12em] text-slate-400">{card.label}</p><p className="mt-1 text-2xl font-black text-[#2d1b4e]">{card.value}</p><p className="mt-2 text-xs text-slate-500">{card.detail}</p></article>)}</section>;
+  const departureGroups = useMemo(() => {
+    const groups = new Map<number, TdRow[]>();
+    rows.forEach((row) => {
+      if (row.departureSeconds === null) return;
+      const minute = Math.floor(row.departureSeconds / 60);
+      groups.set(minute, [...(groups.get(minute) ?? []), row]);
+    });
+    return Array.from(groups.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([minute, groupRows]) => ({
+        minute,
+        rows: groupRows,
+        plates: Array.from(new Set(groupRows.map((row) => row.plate).filter(Boolean))),
+        averages: Object.fromEntries(
+          (["rr", "aux", "conductor"] as CrewRole[]).map((role) => {
+            const members = groupRows.map((row) => row.crew[role]).filter((member) => member.validPerson);
+            const average = members.length
+              ? Math.round(members.reduce((sum, member) => sum + (member.tdSeconds ?? 0), 0) / members.length)
+              : 0;
+            return [role, average];
+          }),
+        ) as Record<CrewRole, number>,
+      }));
+  }, [rows]);
+  const missingDeparture = rows.filter((row) => row.departureSeconds === null).length;
+
+  return (
+    <div className="space-y-4">
+      <section className="grid gap-4 md:grid-cols-3">
+        {roleCards.map((card) => {
+          const marks = summary.marksByRole[card.role];
+          return (
+            <article className="panel p-5" key={card.role}>
+              <div className={`grid h-10 w-10 place-items-center rounded-xl ${card.tone}`}><Gauge size={20} /></div>
+              <p className="mt-4 text-[10px] font-black uppercase tracking-[0.12em] text-slate-400">{card.label}</p>
+              <p className="mt-1 text-2xl font-black text-[#2d1b4e]">{formatDuration(summary.averageByRole[card.role])}</p>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                <span className="flex items-center gap-1.5 rounded-lg bg-teal-50 px-2.5 py-2 font-bold text-teal-700"><UserRoundCheck size={15} /> {marks.marked} marcaron</span>
+                <span className="flex items-center gap-1.5 rounded-lg bg-red-50 px-2.5 py-2 font-bold text-red-700"><UserRoundX size={15} /> {marks.missing} faltan</span>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+
+      <section className="panel overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-5 py-3">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-violet-700">Salidas agrupadas</p>
+            <h2 className="mt-0.5 text-base font-black text-[#2d1b4e]">Promedio TD por hora de salida</h2>
+          </div>
+          <span className="rounded-lg bg-white px-3 py-1.5 text-[10px] font-bold text-slate-500 ring-1 ring-slate-200">
+            {departureGroups.length} horas · {missingDeparture} sin hora
+          </span>
+        </div>
+        <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+          {departureGroups.slice(0, visibleCount).map((group) => {
+            const expanded = expandedMinute === group.minute;
+            const vehicleCount = group.plates.length || group.rows.length;
+            return (
+              <article className="overflow-hidden rounded-xl border border-slate-200 bg-white" key={group.minute}>
+                <button
+                  className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-violet-50/40"
+                  onClick={() => setExpandedMinute(expanded ? null : group.minute)}
+                  type="button"
+                >
+                  <span>
+                    <span className="block text-lg font-black text-[#2d1b4e]">{formatClock(group.minute * 60).slice(0, 5)}</span>
+                    <span className="mt-0.5 block text-[10px] font-bold text-slate-500">{vehicleCount} carro{vehicleCount === 1 ? "" : "s"}</span>
+                  </span>
+                  <span className="grid grid-cols-3 gap-2 text-right text-[9px] text-slate-500">
+                    <span><b className="block text-slate-700">RR</b>{formatDuration(group.averages.rr).slice(0, 5)}</span>
+                    <span><b className="block text-slate-700">Aux</b>{formatDuration(group.averages.aux).slice(0, 5)}</span>
+                    <span><b className="block text-slate-700">Cond.</b>{formatDuration(group.averages.conductor).slice(0, 5)}</span>
+                  </span>
+                  {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </button>
+                {expanded ? (
+                  <div className="space-y-1.5 border-t border-slate-100 bg-slate-50 p-3">
+                    {group.rows.map((row) => (
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-[10px] ring-1 ring-slate-200" key={row.id}>
+                        <span className="font-black text-[#2d1b4e]">{row.plate || "Sin placa"}</span>
+                        <span className="text-slate-500">DT {row.dt || "—"} · Viaje {row.trip || "—"}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+        {departureGroups.length > visibleCount ? (
+          <div className="border-t border-slate-100 px-4 py-3 text-center">
+            <button className="rounded-lg bg-violet-50 px-4 py-2 text-xs font-black text-violet-700 hover:bg-violet-100" onClick={() => setVisibleCount((count) => count + 5)} type="button">Ver 5 horas más</button>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
 }
 
 export function WarningsSummary({ warnings, rowCount }: { warnings: string[]; rowCount: number }) {

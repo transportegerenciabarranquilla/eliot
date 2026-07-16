@@ -42,6 +42,7 @@ export type TdSnapshot = {
   fileHash: string;
   operationalDate: string;
   uploadedAt: string;
+  closedAt?: string;
   rows: TdRow[];
   warnings: string[];
 };

@@ -5,6 +5,7 @@ create table if not exists public.td_snapshots (
   file_hash text not null,
   operational_date date not null,
   uploaded_at timestamptz not null,
+  closed_at timestamptz,
   warnings jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   unique (id, owner_id),
