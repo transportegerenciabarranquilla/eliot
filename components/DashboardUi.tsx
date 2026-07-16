@@ -68,7 +68,7 @@ export function DashboardFiltersPanel({
         </Field>
         <Field label="Clasificación">
           <select className="field" onChange={(event) => onChange({ ...filters, status: event.target.value as DashboardFilters["status"] })} value={filters.status}>
-            <option value="todos">Todas</option><option value="bien">Bien · ≥ 30 min</option><option value="regular">Regular · 15–29 min</option><option value="mal">Mal · &lt; 15 min</option><option value="sin-marcacion">Sin marcación</option>
+            <option value="todos">Todas</option><option value="bien">Bien · hasta 40 min</option><option value="regular">Regular · más de 40 hasta 60 min</option><option value="mal">Mal · más de 60 min</option><option value="sin-marcacion">Sin marcación</option>
           </select>
         </Field>
         <Field label="Buscar" icon={<Search size={13} />}>
@@ -325,10 +325,13 @@ export function PlateCrewTable({ rows }: { rows: TdRow[] }) {
                     {(["rr", "aux", "conductor"] as CrewRole[]).map((role) => {
                       const member = preview.crew[role];
                       return (
-                        <div className="grid grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 rounded-md bg-slate-50 px-2 py-1.5" key={role}>
+                        <div className={`grid grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-2 py-1.5 ${STATUS_ROW_STYLES[member.status]}`} key={role}>
                           <span className="text-[8px] font-black uppercase tracking-wide text-slate-400">{ROLE_LABELS[role]}</span>
                           <span className="truncate text-[10px] font-bold text-slate-700" title={member.name}>{member.name || "Sin asignar"}</span>
-                          <span className="text-[9px] font-black text-[#2d1b4e]">{formatDuration(member.tdSeconds)}</span>
+                          <span className="flex items-center gap-1.5">
+                            <span className={`text-[9px] font-black ${STATUS_TEXT_STYLES[member.status]}`}>{formatDuration(member.tdSeconds)}</span>
+                            <StatusPill status={member.status} />
+                          </span>
                         </div>
                       );
                     })}
@@ -401,6 +404,20 @@ function StatusPill({ status }: { status: TdStatus }) {
   const styles: Record<TdStatus, string> = { bien: "bg-emerald-50 text-emerald-700 ring-emerald-100", regular: "bg-amber-50 text-amber-700 ring-amber-100", mal: "bg-red-50 text-red-700 ring-red-100", "sin-marcacion": "bg-slate-100 text-slate-600 ring-slate-200" };
   return <span className={`inline-flex whitespace-nowrap rounded-md px-2 py-1 text-[9px] font-black uppercase tracking-wide ring-1 ${styles[status]}`}>{labels[status]}</span>;
 }
+
+const STATUS_ROW_STYLES: Record<TdStatus, string> = {
+  bien: "bg-emerald-50/80",
+  regular: "bg-amber-50/80",
+  mal: "bg-red-50/80",
+  "sin-marcacion": "bg-slate-100",
+};
+
+const STATUS_TEXT_STYLES: Record<TdStatus, string> = {
+  bien: "text-emerald-700",
+  regular: "text-amber-700",
+  mal: "text-red-700",
+  "sin-marcacion": "text-slate-600",
+};
 
 function Field({ label, icon, children }: { label: string; icon?: React.ReactNode; children: React.ReactNode }) {
   return <label className="block text-[10px] font-black uppercase tracking-[0.1em] text-slate-500"><span className="mb-1.5 flex items-center gap-1">{icon}{label}</span>{children}</label>;

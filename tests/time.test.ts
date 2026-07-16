@@ -16,9 +16,10 @@ describe("time utilities", () => {
 
   it("calculates and classifies TD boundaries", () => {
     expect(calculateTdSeconds(parseTimeSeconds("06:52:47"), parseTimeSeconds("06:38"))).toBe(887);
-    expect(classifyTd(1800)).toBe("bien");
-    expect(classifyTd(1799)).toBe("regular");
-    expect(classifyTd(899)).toBe("mal");
+    expect(classifyTd(2400)).toBe("bien");
+    expect(classifyTd(2401)).toBe("regular");
+    expect(classifyTd(3600)).toBe("regular");
+    expect(classifyTd(3601)).toBe("mal");
     expect(classifyTd(null)).toBe("sin-marcacion");
     expect(formatDuration(887)).toBe("00:14:47");
   });

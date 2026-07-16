@@ -36,9 +36,9 @@ export function calculateTdSeconds(departure: number | null, arrival: number | n
 
 export function classifyTd(seconds: number | null): TdStatus {
   if (seconds === null) return "sin-marcacion";
-  if (seconds >= 30 * 60) return "bien";
-  if (seconds >= 15 * 60) return "regular";
-  return "mal";
+  if (seconds > 60 * 60) return "mal";
+  if (seconds > 40 * 60) return "regular";
+  return "bien";
 }
 
 export function formatDuration(seconds: number | null): string {
